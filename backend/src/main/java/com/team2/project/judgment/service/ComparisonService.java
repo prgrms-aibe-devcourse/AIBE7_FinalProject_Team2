@@ -22,6 +22,7 @@ import com.team2.project.judgment.dto.ComparisonResponse.PreToCourt;
 import com.team2.project.judgment.dto.JudgmentView;
 import com.team2.project.judgment.repository.JudgmentFactorRepository;
 import com.team2.project.judgment.repository.JudgmentRepository;
+import com.team2.project.judgment.repository.PreJudgmentStatRepository;
 import com.team2.project.judgment.repository.RangeOptionCount;
 import com.team2.project.legalcase.domain.SentenceRangeOption;
 import com.team2.project.legalcase.repository.SentenceRangeOptionRepository;
@@ -51,6 +52,7 @@ public class ComparisonService {
 	private final MyExperienceService myExperienceService;
 	private final JudgmentRepository judgmentRepository;
 	private final JudgmentFactorRepository judgmentFactorRepository;
+	private final PreJudgmentStatRepository preJudgmentStatRepository;
 	private final SentenceRangeOptionRepository sentenceRangeOptionRepository;
 	private final JudgmentViewAssembler assembler;
 
@@ -97,9 +99,12 @@ public class ComparisonService {
 			crowd(pre));
 	}
 
-	/** 같은 범죄 유형의 모든 구간(0명인 구간 포함)을 표시 순서대로, 선택한 사람 수 기준 비율로 낸다. 숨김 기준 인원은 두지 않는다(FE-34) */
+	/**
+	 * 같은 범죄 유형의 모든 구간(0명인 구간 포함)을 표시 순서대로, 선택한 사람 수 기준 비율로 낸다. 숨김 기준 인원은 두지 않는다(FE-34)
+	 * 수는 제출 때 미리 센 집계(pre_judgment_stat)에서 읽는다. 원본을 매번 세면 참여자 수에 비례해 느려진다(V53)
+	 */
 	private Crowd crowd(Judgment pre) {
-		Map<Long, Long> counts = judgmentRepository.countPreJudgmentsByRangeOption(pre.getLegalCase().getId())
+		Map<Long, Long> counts = preJudgmentStatRepository.findCountsByCaseId(pre.getLegalCase().getId())
 			.stream().collect(Collectors.toMap(RangeOptionCount::getRangeOptionId, RangeOptionCount::getCount));
 		List<SentenceRangeOption> options = sentenceRangeOptionRepository
 			.findAllByCrimeTypeOrderByDisplayOrderAsc(pre.getRangeOption().getCrimeType());
