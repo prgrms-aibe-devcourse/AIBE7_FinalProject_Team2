@@ -6,7 +6,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -195,6 +197,9 @@ class PreJudgmentApiTest extends ApiIntegrationTest {
 				.containsEntry("has_experience", true).containsEntry("penalty_type", null)
 				.containsEntry("prison_months", null);
 		assertThat(countJudgmentFactors(caseId)).isZero();
+		// 독자 첫인상 분포 집계(V53): 고른 구간만 1
+		assertThat(statCount(caseId, rangeOptionId)).isEqualTo(1);
+		assertThat(statTotal(caseId)).isEqualTo(1);
 	}
 
 	@Test
@@ -238,6 +243,7 @@ class PreJudgmentApiTest extends ApiIntegrationTest {
 				.andExpect(jsonPath("$.currentStatus").value("PRE_JUDGED"));
 
 		assertThat(countJudgments(caseId)).isEqualTo(1);
+		assertThat(statTotal(caseId)).isEqualTo(1);	// 거절된 두 번째 제출은 세지 않는다
 	}
 
 	@Test
@@ -421,6 +427,61 @@ class PreJudgmentApiTest extends ApiIntegrationTest {
 		}
 		assertThat(countJudgments(caseId)).isEqualTo(1);
 		assertThat(experienceStatus(caseId)).isEqualTo("PRE_JUDGED");
+		assertThat(statTotal(caseId)).isEqualTo(1);	// 패자는 롤백되므로 두 번 세지 않는다
+	}
+
+	/**
+	 * 서로 다른 독자가 같은 구간을 동시에 제출해도 집계가 빠짐없이 올라가야 한다(V53).
+	 * 읽고 더해 쓰는 방식이면 갱신이 서로를 덮어써 수가 모자란다. UPSERT 한 문장이 행 락으로 차례를 지킨다
+	 */
+	@Test
+	void submit_concurrentReadersOnSameOption_statCountsEveryone() throws Exception {
+		long caseId = insertCase("MURDER", "PUBLISHED");
+		long rangeOptionId = rangeOptionIds("MURDER").get(0);
+		String body = "{\"rangeOptionId\": %d}".formatted(rangeOptionId);
+
+		int readers = 8;
+		List<Cookie> cookies = new ArrayList<>();
+		for (int i = 0; i < readers; i++) {
+			cookies.add(startAndGetCookie(caseId));
+		}
+		CountDownLatch ready = new CountDownLatch(readers);
+		CountDownLatch go = new CountDownLatch(1);
+		ExecutorService pool = Executors.newFixedThreadPool(readers);
+		try {
+			List<Future<MockHttpServletResponse>> futures = cookies.stream()
+					.map(cookie -> pool.submit(() -> {
+						ready.countDown();
+						go.await();
+						return submit(caseId, cookie, body).andReturn().getResponse();
+					})).toList();
+			ready.await();
+			go.countDown();
+			for (Future<MockHttpServletResponse> future : futures) {
+				assertThat(future.get().getStatus()).isEqualTo(200);
+			}
+		} finally {
+			pool.shutdownNow();
+		}
+		assertThat(countJudgments(caseId)).isEqualTo(readers);
+		assertThat(statCount(caseId, rangeOptionId)).isEqualTo(readers);
+		assertStatMatchesJudgments(caseId);
+	}
+
+	/** 2회차 이상의 첫인상은 저장하지만 분포에는 세지 않는다(DR-7, REQ-110 대비) */
+	@Test
+	void submit_secondAttempt_savesJudgmentButIsNotCountedInStat() throws Exception {
+		long caseId = insertCase("MURDER", "PUBLISHED");
+		UUID anonymousId = UUID.randomUUID();
+		insertExperience(anonymousId, caseId, 2, "STARTED");
+
+		submit(caseId, new Cookie(COOKIE, anonymousId.toString()),
+				"{\"rangeOptionId\": %d}".formatted(rangeOptionIds("MURDER").get(0)))
+				.andExpect(status().isOk());
+
+		assertThat(countJudgments(caseId)).isEqualTo(1);
+		assertThat(statTotal(caseId)).isZero();
+		assertStatMatchesJudgments(caseId);
 	}
 
 	// ---------- 헬퍼 ----------
@@ -435,6 +496,32 @@ class PreJudgmentApiTest extends ApiIntegrationTest {
 		assertThat(experienceStatus(caseId)).isEqualTo("STARTED");
 		assertThat(countJudgments(caseId)).isZero();
 		assertThat(countJudgmentFactors(caseId)).isZero();
+		assertThat(statTotal(caseId)).isZero();
+	}
+
+	private long statCount(long caseId, long rangeOptionId) {
+		return jdbcTemplate.queryForObject("""
+				SELECT coalesce(sum(pre_count), 0) FROM pre_judgment_stat WHERE case_id = ? AND range_option_id = ?
+				""", Long.class, caseId, rangeOptionId);
+	}
+
+	private long statTotal(long caseId) {
+		return jdbcTemplate.queryForObject(
+				"SELECT coalesce(sum(pre_count), 0) FROM pre_judgment_stat WHERE case_id = ?", Long.class, caseId);
+	}
+
+	/** 집계가 원본(1회차 USER · PRE 판단)을 다시 센 값과 구간마다 같은지 확인한다. V53 초기 적재와 같은 기준이다 */
+	private void assertStatMatchesJudgments(long caseId) {
+		List<Map<String, Object>> mismatches = jdbcTemplate.queryForList("""
+				SELECT coalesce(s.range_option_id, o.range_option_id) AS range_option_id
+				FROM (SELECT range_option_id, pre_count FROM pre_judgment_stat WHERE case_id = ?) s
+				FULL JOIN (SELECT j.range_option_id, count(*) AS cnt FROM judgment j
+				           JOIN experience e ON e.id = j.experience_id
+				           WHERE j.case_id = ? AND j.subject_type = 'USER' AND j.timing = 'PRE' AND e.attempt_no = 1
+				           GROUP BY j.range_option_id) o ON o.range_option_id = s.range_option_id
+				WHERE coalesce(s.pre_count, 0) <> coalesce(o.cnt, 0)
+				""", caseId, caseId);
+		assertThat(mismatches).isEmpty();
 	}
 
 	private String experienceStatus(long caseId) {
