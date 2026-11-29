@@ -19,6 +19,7 @@ import com.team2.project.judgment.domain.Judgment;
 import com.team2.project.judgment.domain.JudgmentFactor;
 import com.team2.project.judgment.repository.JudgmentFactorRepository;
 import com.team2.project.judgment.repository.JudgmentRepository;
+import com.team2.project.judgment.repository.PreJudgmentStatRepository;
 import com.team2.project.legalcase.domain.LegalCase;
 import com.team2.project.legalcase.domain.RevealStage;
 import com.team2.project.legalcase.repository.FactorRepository;
@@ -42,6 +43,7 @@ public class PreJudgmentService {
 	private final FactorRepository factorRepository;
 	private final JudgmentRepository judgmentRepository;
 	private final JudgmentFactorRepository judgmentFactorRepository;
+	private final PreJudgmentStatRepository preJudgmentStatRepository;
 	private final Clock clock;
 
 	/** API 4. 사건 · 체험(404) → 상태(STARTED가 아니면 409) 확인 뒤, DTO 변환까지 읽기 전용 트랜잭션 안에서 한다. */
@@ -85,6 +87,10 @@ public class PreJudgmentService {
 		judgmentFactorRepository.saveAll(factorIds.stream()
 				.map(factorId -> JudgmentFactor.forPre(judgment, factorRepository.getReferenceById(factorId)))
 				.toList());
+		// 독자 첫인상 분포(API 14 crowd)는 1회차만 센다(DR-7). 같은 트랜잭션이라 제출이 롤백되면 집계도 되돌아간다
+		if (experience.getAttemptNo() == Experience.FIRST_ATTEMPT) {
+			preJudgmentStatRepository.increment(experience.getLegalCase().getId(), rangeOptionId);
+		}
 	}
 
 	private void validateRangeOption(LegalCase legalCase, Long rangeOptionId) {

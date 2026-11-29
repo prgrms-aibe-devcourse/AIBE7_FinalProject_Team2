@@ -89,6 +89,7 @@ class ComparisonApiTest extends ApiIntegrationTest {
 				""", Long.class, caseId, experienceId, preRangeOptionId);
 		jdbcTemplate.update("INSERT INTO judgment_factor (judgment_id, factor_id) VALUES (?, ?)",
 			preJudgmentId, weaponFactorId);
+		countPreInStat(attemptNo, preRangeOptionId);
 
 		long finalJudgmentId = jdbcTemplate.queryForObject("""
 				INSERT INTO judgment (case_id, subject_type, timing, experience_id, penalty_type, prison_months, is_published)
@@ -215,6 +216,21 @@ class ComparisonApiTest extends ApiIntegrationTest {
 			INSERT INTO judgment (case_id, subject_type, timing, experience_id, range_option_id, is_published)
 			VALUES (?, 'USER', 'PRE', ?, ?, true)
 			""", caseId, experienceId, rangeOptionId);
+		countPreInStat(attemptNo, rangeOptionId);
+	}
+
+	/**
+	 * 판단을 SQL로 직접 넣으므로, API 5(PreJudgmentService)가 제출 때 하는 집계 +1도 같은 규칙으로 직접 한다.
+	 * 1회차만 센다(DR-7). 집계를 올리는 쪽 자체는 PreJudgmentApiTest가 검증한다
+	 */
+	private void countPreInStat(int attemptNo, long rangeOptionId) {
+		if (attemptNo != 1) {
+			return;
+		}
+		jdbcTemplate.update("""
+			INSERT INTO pre_judgment_stat (case_id, range_option_id, pre_count) VALUES (?, ?, 1)
+			ON CONFLICT (case_id, range_option_id) DO UPDATE SET pre_count = pre_judgment_stat.pre_count + 1
+			""", caseId, rangeOptionId);
 	}
 
 	@Test
