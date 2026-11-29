@@ -59,7 +59,7 @@
 | v1.54 | 2026-11-02 | 대본 블록 재생성 작업 (**확장 단계**, BE-129 2차 · V47 · API 명세 v0.85) — `case_script_regeneration` 신설(사건 · 파이프라인 작업 ID · 고른 블록 `units` · `cascade_later` · 요청 당시 입력 `inputs` · 상태 · 실패 사유 · 단계 상태 · 요청자 · 반영자 · 반영 시각). 사건 등록(`case_import`)처럼 진행 상황을 받아 적고, 관리자가 결과를 반영하면 `applied_at`이 채워진다. 대본에 칸을 더하지 않고 행으로 둔 이유는 아래 표. 감사 로그 액션 `CASE_SCRIPT_REGENERATE` · `CASE_SCRIPT_REGENERATE_APPLY` 추가 (`docs/decisions/BE-129.md`) |
 | v1.55 | 2026-11-02 | 대본 상태 · 점검 중 (**확장 단계**, BE-126 2차-2 · V48 · API 명세 v0.87) — `case_script.released_at` 추가(대본이 처음 사용자에게 나간 시각: 사건 공개 + 다섯 단위 모두 승인). 사용자 쪽 대본 상태 `scriptStatus`(`READY` · `PREPARING` · `MAINTENANCE`)를 블록 승인 상태와 이 칸에서 계산한다. 이관: 이미 공개 사건 + 모두 승인인 대본은 마지막 승인 시각(공개 시각이 더 늦으면 공개 시각)으로 채운다 — 운영은 대본 0행 (`docs/decisions/BE-126.md`) |
 | v1.57 | 2026-11-03 | 특별 모드 경고 확인 (**확장 단계**, BE-165 · V51 · API 명세 v0.95) — `legal_case.special_mode_review`(NULL · PENDING · CONFIRMED, CHECK) · `special_mode_reviewed_by_admin_id`(FK admin_account, ON DELETE SET NULL) · `special_mode_reviewed_at` 추가. 특별 모드로 낮춘 경고가 있는 사건만 PENDING으로 적재되고, 관리자가 확인(CONFIRMED)해야 공개할 수 있다. 감사 로그 액션 `CASE_SPECIAL_MODE_CONFIRM` 추가 |
-| v1.58 | 2026-11-27 | 독자 첫인상 분포 집계 (V53) — `pre_judgment_stat`(사건 × 형량 구간별 1회차 첫인상 수) 추가. API 14 `preToFinal.crowd`를 비교 화면마다 `judgment` · `experience`를 세는 대신 이 표에서 읽는다. 첫인상 제출(API 5) 트랜잭션에서 UPSERT로 +1, 마이그레이션이 기존 데이터를 초기 적재한다(16장, 결정: `docs/decisions/pre-judgment-stat.md`) |
+| v1.58 | 2026-11-27 | 독자 첫인상 분포 집계 (V53) — `pre_judgment_stat`(사건 × 형량 구간별 1회차 첫인상 수) 추가. API 14 `preToFinal.crowd`를 비교 화면마다 `judgment` · `experience`를 세는 대신 이 표에서 읽는다. 첫인상 제출(API 5) 트랜잭션에서 UPSERT로 +1, 마이그레이션이 기존 데이터를 초기 적재한다(16장, 결정: `docs/decisions/BE-169.md`) |
 | v1.56 | 2026-11-02 | 사건 순차 해금 순서 (**확장 단계**, BE-146 · V50 · API 명세 v0.91) — `legal_case.unlock_order` 추가(1부터, 작을수록 먼저 열린다, NULL이면 맨 뒤 · id 순, CHECK `>= 1`). 운영자가 SQL로 정한다. 해금 상태는 저장하지 않고 완료한 사건 수로 그때그때 계산한다 (`docs/decisions/BE-146.md`) |
 | v1.53 | 2026-11-01 | 등록 때 정한 배역 · 사건 자동 분류 (**확장 단계**, BE-129 1차 · V46 · API 명세 v0.80) — `case_import.cast_roles`(jsonb, 등록 요청을 받을 때 정한 배역) 추가: 대본을 만드는 등록은 배역을 대본보다 먼저 정하므로, 범죄 유형별 균형 계산이 사건과 함께 **아직 적재되지 않은 등록**(`case_id` 없음, `FAILED` 제외)의 이 값도 센다. `legal_case.classification`(jsonb `{mood, issue, victim, thirdParty}`) · `classification_needs_review`(jsonb 문자열 배열) 추가: 사건 등록의 자동 분류(BE-123) 결과와 관리자 확인이 필요한 축 · 플래그. 대본을 다시 만들 때(BE-129 2차) 파이프라인에 그대로 넘기는 값이라 한 칸에 둔다. 민감 플래그는 `sensitive_flags`가 따로 갖는다 (`docs/decisions/BE-129.md`) |
 
@@ -1438,7 +1438,7 @@ erDiagram
 
 ## 16. 독자 첫인상 분포 집계 테이블 (v1.58, V53)
 
-> API 14 `preToFinal.crowd`(독자 첫인상 분포)용 집계. 원본은 `judgment`(USER · PRE)이고, 이 표는 원본에서 파생된 값이다. 결정 기록 [`pre-judgment-stat.md`](decisions/pre-judgment-stat.md)
+> API 14 `preToFinal.crowd`(독자 첫인상 분포)용 집계. 원본은 `judgment`(USER · PRE)이고, 이 표는 원본에서 파생된 값이다. 결정 기록 [`BE-169.md`](decisions/BE-169.md)
 
 **pre_judgment_stat**
 
